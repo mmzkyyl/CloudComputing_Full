@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Digit Cloud · 手写数字识别</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f5ef;color:#142f30;font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}main{max-width:990px;padding:0 24px;margin:auto}
+nav,header,footer,.row{display:flex;justify-content:space-between;align-items:center;gap:14px}
+nav{height:76px;border-bottom:1px solid #ccd5cd}nav strong{font-size:20px;letter-spacing:-.6px}
+i{display:inline-block;background:#12665a;color:white;font-style:normal;border-radius:10px;padding:3px 11px;margin-right:9px}
+a{color:#176356;text-underline-offset:4px}a:hover{color:#b44824}header{padding:30px 0 22px}h1,h2,p{margin:0}h1{font-size:clamp(25px,4vw,37px);letter-spacing:-1px}h2{font-size:18px}
+small,p,footer{color:#536b69}small{font-size:13px}#state{font-size:13px;background:#deece1;padding:6px 13px;border-radius:30px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+section{border-radius:20px;background:white;border:1px solid #d9dfd7;padding:24px;min-width:0}
+canvas{display:block;width:min(100%,272px);height:auto;background:#123937;border-radius:16px;margin:16px auto;touch-action:none;cursor:crosshair}
+button{font:inherit;border:0;border-radius:9px;padding:8px 14px;background:#edf2ed;color:#124b42;cursor:pointer}
+button:hover,button.active{background:#c9e7d8}button:disabled{opacity:.5}
+#go{background:#11675a;color:white;font-weight:bold;width:100%;padding:13px;margin-top:16px}
+#go:hover{background:#104d45}#examples{display:flex;gap:4px;margin-top:8px}#examples button{padding:6px 0;flex:1}
+#digit{font:700 104px/1.18 system-ui;color:#11675a}#preview{width:92px;height:92px;border-radius:0;image-rendering:pixelated;margin:0}
+#barbox{min-height:138px;padding:14px 0}.bar{display:grid;grid-template-columns:20px 1fr 86px;align-items:center;gap:12px;margin:9px 0;text-align:right;font-variant-numeric:tabular-nums}.track{background:#eef2ed;height:10px;border-radius:6px;overflow:hidden}.track div{height:100%;background:#73a599}.bar:first-child .track div{background:#ee8954}
+hr{border:0;border-top:1px solid #d9dfd7;margin:15px 0}
+#timing b{display:block;font-size:20px;margin-top:5px}#info{margin:20px 0 0;font:13px/1.8 monospace;overflow-wrap:anywhere}
+footer{margin:16px 0 24px;font-size:13px;flex-wrap:wrap}
+@media(max-width:710px){.grid{grid-template-columns:1fr}main{padding:0 14px}nav{height:65px}header{align-items:start;flex-direction:column}section{padding:18px}}
+</style>
+<main>
+<nav><strong><i>8</i>Digit Cloud</strong><div><a href="/health" target="_blank">健康检查</a>　<a href="/docs" target="_blank">API 文档 ↗</a></div></nav>
+<header><div><h1>手写数字识别</h1><p>输入一个数字，查看卷积神经网络的前三个预测。</p></div><span id="state">正在连接服务…</span></header>
+<div class="grid">
+<section><div class="row"><h2>01　输入</h2><button id="clear">清空画板</button></div>
+<canvas id="pad" width="320" height="320" aria-label="手写画板"></canvas>
+<small>选择测试样本，或直接在画板中央写一个数字</small>
+<div id="examples"></div><button id="go" disabled>提交识别　→</button></section>
+<section aria-live="polite"><div class="row"><h2>02　预测结果</h2><small>模型输入　8 × 8</small></div>
+<div class="row" style="margin:14px 0"><div id="digit">–</div><canvas width="8" height="8" id="preview"></canvas></div>
+<small>前三名 · Softmax 得分</small><div id="barbox">提交后显示结果</div>
+<hr><div class="row" id="timing"><div><small>模型前向计算</small><b id="infer">–</b></div><div><small>浏览器请求耗时</small><b id="round">–</b></div></div>
+<p id="info"></p></section></div>
+<footer><span>得分仅反映模型偏好。自由书写与数据集样本可能存在差异。</span><a href="/api/stats" target="_blank">查看进程统计 ↗</a></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id),pad=$('pad'),ctx=pad.getContext('2d'),mini=$('preview').getContext('2d');
+let samples=[],pixels=[],writing=false,selected=false,generation=0;
+function clearResult(){generation++;$('digit').textContent='–';$('barbox').textContent='提交后显示结果';$('round').textContent=$('infer').textContent='–'}
+function paint(c,v,size){
+ c.clearRect(0,0,size*8,size*8);
+ v.forEach((k,i)=>{c.fillStyle='rgba(248,250,235,'+k+')';c.fillRect(i%8*size,Math.floor(i/8)*size,size,size)})
+}
+function clearPad(){selected=false;pixels=[];clearResult();paint(ctx,[],40);paint(mini,[],1);document.querySelectorAll('#examples button').forEach(b=>b.classList.remove('active'))}
+$('clear').onclick=clearPad;
+function choose(i){clearPad();selected=true;pixels=samples[i];paint(ctx,pixels,40);paint(mini,pixels,1);$('examples').children[i].classList.add('active')}
+function point(e){let r=pad.getBoundingClientRect();return [(e.clientX-r.left)*320/r.width,(e.clientY-r.top)*320/r.height]}
+pad.onpointerdown=e=>{
+ if(selected)clearPad();clearResult();writing=true;pad.setPointerCapture(e.pointerId);
+ ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=34;ctx.strokeStyle='#f8faeb';ctx.beginPath();let [x,y]=point(e);ctx.moveTo(x,y);ctx.lineTo(x+.1,y);ctx.stroke()
+};
+pad.onpointermove=e=>{if(writing){ctx.lineTo(...point(e));ctx.stroke()}};
+function finish(){
+ if(!writing)return;writing=false;
+ const a=ctx.getImageData(0,0,320,320).data;
+ let l=320,t=320,r=-1,b=-1;
+ for(let i=0;i<320*320;i++)if(a[i*4+3]>10){let x=i%320,y=Math.floor(i/320);l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y)}
+ if(r<0)return;
+ const w=r-l+1,h=b-t+1,scale=Math.min(240/w,314/h),off=(320-w*scale)/2,top=(320-h*scale)/2;
+ pixels=Array(64).fill(0);
+ for(let y=0;y<320;y++)for(let x=0;x<320;x++){
+  let u=Math.floor((x-off)/scale+l),v=Math.floor((y-top)/scale+t);
+  if(u>=l&&u<=r&&v>=t&&v<=b)pixels[Math.floor(y/40)*8+Math.floor(x/40)]+=a[(v*320+u)*4+3]/(255*1600)
+ }
+ pixels=pixels.map(k=>Math.min(1,Math.round(k*16)/16));paint(mini,pixels,1)
+}
+pad.onpointerup=pad.onpointercancel=pad.onlostpointercapture=finish;
+async function refresh(){
+ const r=await fetch('/api/stats',{cache:'no-store'});if(!r.ok)throw Error();
+ const d=await r.json();$('state').textContent='●  服务在线　'+d.version;
+ $('info').textContent='模型 ID　'+d.model_id+'  ／  本进程成功识别 '+d.requests_ok+' 次'
+}
+$('go').onclick=async()=>{
+ if(!pixels.some(x=>x>0)){$('barbox').textContent='请先书写或选择样本';return}
+ $('go').disabled=true;clearResult();let g=generation;
+ try{
+ const t=performance.now(),res=await fetch('/api/predict',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({pixels})});
+ if(!res.ok)throw Error();const d=await res.json();if(g!==generation)return;
+ $('round').textContent=(performance.now()-t).toFixed(1)+' ms';$('infer').textContent=d.inference_ms.toFixed(3)+' ms';
+ $('digit').textContent=d.digit;$('barbox').replaceChildren();
+ for(let item of d.top3){
+ let row=document.createElement('div');row.className='bar';row.innerHTML='<b></b><div class="track"><div></div></div><span></span>';
+ row.firstChild.textContent=item.digit;row.lastChild.textContent=(100*item.score).toFixed(2)+'%';row.querySelector('.track div').style.width=(100*item.score)+'%';$('barbox').append(row)
+ }
+ refresh().catch(()=>{$('state').textContent='统计暂时不可用'})
+ }catch{$('barbox').textContent='请求失败，请检查连接后重试'}finally{$('go').disabled=false}
+};
+(async()=>{try{
+ await refresh();samples=await (await fetch('/api/samples')).json();
+ samples.forEach((_,i)=>{let b=document.createElement('button');b.textContent=i;b.onclick=()=>choose(i);$('examples').append(b)});
+ choose(3);$('go').disabled=false
+}catch{$('state').textContent='连接失败，请稍后刷新'}})()
+</script></html>
